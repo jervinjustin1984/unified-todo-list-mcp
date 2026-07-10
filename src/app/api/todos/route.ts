@@ -6,10 +6,12 @@ import {
   SOURCE_MAX_LENGTH,
 } from "@/lib/todo-source";
 import { createTodo, listTodos } from "@/lib/todos-service";
+import type { TodoListSort } from "@/lib/todos-service";
 import type { TodoPriority, TodoStatus } from "@/lib/types";
 
 const statusSchema = z.enum(["open", "in_progress", "completed"]);
 const prioritySchema = z.enum(["low", "medium", "high"]);
+const sortSchema = z.enum(["manual", "created_at"]);
 
 const postBodySchema = z.object({
   name: z.string().min(1).max(2000),
@@ -37,9 +39,14 @@ export async function GET(request: NextRequest) {
   const category = searchParams.get("category") ?? undefined;
   const includeArchived = parseBool(searchParams.get("includeArchived")) ?? false;
   const archivedOnly = parseBool(searchParams.get("archivedOnly")) ?? false;
+  const sortParam = searchParams.get("sort");
+  const limitParam = searchParams.get("limit");
 
   let statusParsed: TodoStatus | undefined;
   let priorityParsed: TodoPriority | undefined;
+  let sortParsed: TodoListSort | undefined;
+  let limitParsed: number | undefined;
+
   if (status) {
     const s = statusSchema.safeParse(status);
     if (!s.success) {
@@ -60,6 +67,36 @@ export async function GET(request: NextRequest) {
     }
     priorityParsed = p.data;
   }
+  if (sortParam !== null) {
+    const s = sortSchema.safeParse(sortParam);
+    if (!s.success) {
+      return NextResponse.json(
+        {
+          error: {
+            message: "Invalid sort (use manual or created_at)",
+            code: "bad_request",
+          },
+        },
+        { status: 400 },
+      );
+    }
+    sortParsed = s.data;
+  }
+  if (limitParam !== null) {
+    const n = Number(limitParam);
+    if (!Number.isInteger(n) || n < 1) {
+      return NextResponse.json(
+        {
+          error: {
+            message: "Invalid limit (positive integer required)",
+            code: "bad_request",
+          },
+        },
+        { status: 400 },
+      );
+    }
+    limitParsed = n;
+  }
 
   try {
     const todos = await listTodos({
@@ -70,6 +107,8 @@ export async function GET(request: NextRequest) {
       category,
       includeArchived,
       archivedOnly,
+      sort: sortParsed,
+      limit: limitParsed,
     });
     return NextResponse.json({ todos });
   } catch (e) {

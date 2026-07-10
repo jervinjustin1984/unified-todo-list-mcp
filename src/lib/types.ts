@@ -14,6 +14,7 @@ export type Todo = {
   priority: TodoPriority;
   category: string | null;
   source: TodoSource;
+  sortOrder: number;
   completedAt: string | null;
   archivedAt: string | null;
 };
@@ -27,6 +28,7 @@ export type TodoRow = {
   priority: TodoPriority;
   category: string | null;
   source: TodoSource;
+  sort_order: number;
   completed_at: string | null;
   archived_at: string | null;
 };

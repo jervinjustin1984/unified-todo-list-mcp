@@ -6,6 +6,7 @@ import { WEB_SOURCE } from "@/lib/todo-source";
 import {
   archiveTodoForSession,
   createTodoForSession,
+  reorderTodosForSession,
   restoreTodoForSession,
   toggleTodoCompletedForSession,
   toggleTodoInProgressForSession,
@@ -84,6 +85,17 @@ export async function restoreTodoAction(id: string) {
     return { ok: true as const };
   } catch (e) {
     const message = e instanceof Error ? e.message : "Failed to restore";
+    return { ok: false as const, error: message };
+  }
+}
+
+export async function reorderTodosAction(orderedIds: string[]) {
+  try {
+    await reorderTodosForSession(orderedIds);
+    revalidatePath("/");
+    return { ok: true as const };
+  } catch (e) {
+    const message = e instanceof Error ? e.message : "Failed to reorder";
     return { ok: false as const, error: message };
   }
 }

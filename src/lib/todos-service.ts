@@ -2,6 +2,10 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { getSupabaseAdmin } from "@/lib/db";
 import type { Todo, TodoPriority, TodoRow, TodoSource, TodoStatus } from "@/lib/types";
 
+const SORT_ORDER_GAP = 1000;
+
+export type TodoListSort = "manual" | "created_at";
+
 export function rowToTodo(row: TodoRow): Todo {
   return {
     id: row.id,
@@ -12,6 +16,7 @@ export function rowToTodo(row: TodoRow): Todo {
     priority: row.priority,
     category: row.category,
     source: row.source,
+    sortOrder: row.sort_order,
     completedAt: row.completed_at,
     archivedAt: row.archived_at,
   };
@@ -28,6 +33,24 @@ function db(client?: SupabaseClient): SupabaseClient {
   return client ?? getSupabaseAdmin();
 }
 
+/** Next sort_order that places a todo at the top of the active list. */
+async function nextTopSortOrder(
+  userId: string,
+  supabase: SupabaseClient,
+): Promise<number> {
+  const { data, error } = await supabase
+    .from("todos")
+    .select("sort_order")
+    .eq("user_id", userId)
+    .is("archived_at", null)
+    .order("sort_order", { ascending: true })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) return SORT_ORDER_GAP;
+  return (data as { sort_order: number }).sort_order - SORT_ORDER_GAP;
+}
+
 export type ListTodosParams = {
   userId: string;
   q?: string;
@@ -36,6 +59,9 @@ export type ListTodosParams = {
   category?: string;
   includeArchived?: boolean;
   archivedOnly?: boolean;
+  /** Default: "manual" (sort_order ASC). Use "created_at" for newest-first. */
+  sort?: TodoListSort;
+  limit?: number;
 };
 
 export async function listTodos(
@@ -61,7 +87,20 @@ export async function listTodos(
     query = query.ilike("name", `%${params.q.trim()}%`);
   }
 
-  query = query.order("created_at", { ascending: false });
+  const sort = params.sort ?? "manual";
+  if (params.archivedOnly) {
+    query = query.order("archived_at", { ascending: false });
+  } else if (sort === "created_at") {
+    query = query.order("created_at", { ascending: false });
+  } else {
+    query = query
+      .order("sort_order", { ascending: true })
+      .order("created_at", { ascending: false });
+  }
+
+  if (params.limit !== undefined && params.limit > 0) {
+    query = query.limit(params.limit);
+  }
 
   const { data, error } = await query;
   if (error) throw new Error(error.message);
@@ -83,6 +122,7 @@ export async function createTodo(
 ): Promise<Todo> {
   const userId = assertUserId(input.userId);
   const supabase = db(client);
+  const sortOrder = await nextTopSortOrder(userId, supabase);
   const payload = {
     user_id: userId,
     name: input.name.trim(),
@@ -90,6 +130,7 @@ export async function createTodo(
     status: input.status ?? "open",
     priority: input.priority ?? "medium",
     category: input.category?.trim() || null,
+    sort_order: sortOrder,
     completed_at:
       input.status === "completed" ? new Date().toISOString() : null,
   };
@@ -146,6 +187,7 @@ export async function updateTodo(
 
   if (patch.restore === true) {
     updates.archived_at = null;
+    updates.sort_order = await nextTopSortOrder(uid, supabase);
   }
   if (patch.name !== undefined) updates.name = patch.name.trim();
   if (patch.priority !== undefined) updates.priority = patch.priority;
@@ -252,4 +294,52 @@ export async function restoreTodo(
   client?: SupabaseClient,
 ): Promise<Todo | null> {
   return updateTodo(id, { restore: true }, userId, client);
+}
+
+/**
+ * Persist a new manual order for active todos.
+ * `orderedIds` must be a permutation of the user's current active todo IDs.
+ */
+export async function reorderTodos(
+  userId: string,
+  orderedIds: string[],
+  client?: SupabaseClient,
+): Promise<void> {
+  const uid = assertUserId(userId);
+  const supabase = db(client);
+
+  if (orderedIds.length === 0) {
+    throw new Error("orderedIds must not be empty");
+  }
+  const unique = new Set(orderedIds);
+  if (unique.size !== orderedIds.length) {
+    throw new Error("orderedIds must not contain duplicates");
+  }
+
+  const { data: active, error: listErr } = await supabase
+    .from("todos")
+    .select("id")
+    .eq("user_id", uid)
+    .is("archived_at", null);
+  if (listErr) throw new Error(listErr.message);
+
+  const activeIds = new Set((active ?? []).map((r) => (r as { id: string }).id));
+  if (activeIds.size !== orderedIds.length) {
+    throw new Error("orderedIds must include every active todo exactly once");
+  }
+  for (const id of orderedIds) {
+    if (!activeIds.has(id)) {
+      throw new Error("orderedIds contains an unknown or archived todo");
+    }
+  }
+
+  for (let i = 0; i < orderedIds.length; i++) {
+    const sortOrder = (i + 1) * SORT_ORDER_GAP;
+    const { error } = await supabase
+      .from("todos")
+      .update({ sort_order: sortOrder })
+      .eq("id", orderedIds[i])
+      .eq("user_id", uid);
+    if (error) throw new Error(error.message);
+  }
 }

@@ -9,6 +9,7 @@ import {
   archiveTodo,
   createTodo,
   listTodos,
+  reorderTodos,
   restoreTodo,
   toggleTodoCompletedUi,
   toggleTodoInProgressUi,
@@ -81,4 +82,12 @@ export async function restoreTodoForSession(id: string) {
     requireSessionUserId(),
   ]);
   return restoreTodo(id, userId, supabase);
+}
+
+export async function reorderTodosForSession(orderedIds: string[]) {
+  const [supabase, userId] = await Promise.all([
+    sessionDb(),
+    requireSessionUserId(),
+  ]);
+  return reorderTodos(userId, orderedIds, supabase);
 }

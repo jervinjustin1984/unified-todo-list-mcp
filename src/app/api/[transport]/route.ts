@@ -12,6 +12,7 @@ import {
 
 const statusZ = z.enum(["open", "in_progress", "completed"]);
 const priorityZ = z.enum(["low", "medium", "high"]);
+const sortZ = z.enum(["manual", "created_at"]);
 
 function jsonText(value: unknown) {
   return {
@@ -34,7 +35,7 @@ const mcpCore = createMcpHandler(
       {
         title: "List todos",
         description:
-          "List todos for the authenticated user. By default excludes archived items.",
+          "List todos for the authenticated user. By default excludes archived items and uses manual sort order. Pass sort=created_at for newest-first chronological order.",
         inputSchema: {
           q: z.string().optional().describe("Search substring for name"),
           status: statusZ.optional(),
@@ -42,6 +43,17 @@ const mcpCore = createMcpHandler(
           category: z.string().optional(),
           include_archived: z.boolean().optional(),
           archived_only: z.boolean().optional(),
+          sort: sortZ
+            .optional()
+            .describe(
+              "manual (default, user drag order) or created_at (newest first)",
+            ),
+          limit: z
+            .number()
+            .int()
+            .positive()
+            .optional()
+            .describe("Max number of todos to return"),
         },
       },
       async (args, extra) => {
@@ -55,6 +67,8 @@ const mcpCore = createMcpHandler(
           category: args.category,
           includeArchived: args.include_archived,
           archivedOnly: args.archived_only,
+          sort: args.sort,
+          limit: args.limit,
         });
         return jsonText({ todos });
       },
@@ -71,6 +85,17 @@ const mcpCore = createMcpHandler(
           priority: priorityZ.optional(),
           category: z.string().optional(),
           include_archived: z.boolean().optional(),
+          sort: sortZ
+            .optional()
+            .describe(
+              "manual (default, user drag order) or created_at (newest first)",
+            ),
+          limit: z
+            .number()
+            .int()
+            .positive()
+            .optional()
+            .describe("Max number of todos to return"),
         },
       },
       async (args, extra) => {
@@ -83,6 +108,8 @@ const mcpCore = createMcpHandler(
           priority: args.priority,
           category: args.category,
           includeArchived: args.include_archived,
+          sort: args.sort,
+          limit: args.limit,
         });
         return jsonText({ todos });
       },
