@@ -1,12 +1,29 @@
 "use client";
 
+import {
+  DndContext,
+  closestCenter,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import {
+  arrayMove,
+  SortableContext,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import Link from "next/link";
-import { useActionState } from "react";
+import { useActionState, useState, useTransition } from "react";
 import { useFormStatus } from "react-dom";
-import { useTransition } from "react";
 import {
   addTodoAction,
   archiveTodoAction,
+  reorderTodosAction,
   restoreTodoAction,
   signOutAction,
   toggleTodoCompletedAction,
@@ -68,7 +85,7 @@ function TodoRowTitle({ todo }: { todo: Todo }) {
   );
 }
 
-type ActiveTodoRowProps = {
+type SortableActiveTodoRowProps = {
   todo: Todo;
   pending: boolean;
   onToggleCompleted: () => void;
@@ -76,18 +93,49 @@ type ActiveTodoRowProps = {
   onArchive: () => void;
 };
 
-function ActiveTodoRow({
+function SortableActiveTodoRow({
   todo,
   pending,
   onToggleCompleted,
   onToggleInProgress,
   onArchive,
-}: ActiveTodoRowProps) {
+}: SortableActiveTodoRowProps) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: todo.id });
+
   const isDone = todo.status === "completed";
   const isInProgress = todo.status === "in_progress";
 
   return (
-    <li className="flex items-start gap-2 rounded-md border border-transparent px-1 py-1.5 hover:border-foreground/10">
+    <li
+      ref={setNodeRef}
+      style={{
+        transform: CSS.Transform.toString(transform),
+        transition,
+      }}
+      className={
+        isDragging
+          ? "flex items-start gap-2 rounded-md border border-foreground/20 bg-background px-1 py-1.5 opacity-50 shadow-md"
+          : "flex items-start gap-2 rounded-md border border-transparent px-1 py-1.5 hover:border-foreground/10"
+      }
+    >
+      <button
+        type="button"
+        className="mt-0.5 shrink-0 cursor-grab touch-none rounded px-0.5 text-foreground/35 hover:bg-foreground/10 hover:text-foreground/70 active:cursor-grabbing"
+        aria-label={`Reorder ${todo.name}`}
+        {...attributes}
+        {...listeners}
+      >
+        <span aria-hidden className="select-none text-sm leading-none">
+          ⠿
+        </span>
+      </button>
       <input
         type="checkbox"
         className="mt-1 size-4 shrink-0 accent-foreground"
@@ -140,6 +188,41 @@ export function TodoClient({ activeTodos, archivedTodos }: Props) {
     addTodoAction,
     null,
   );
+  const [items, setItems] = useState(activeTodos);
+  const [prevActiveTodos, setPrevActiveTodos] = useState(activeTodos);
+  if (activeTodos !== prevActiveTodos) {
+    setPrevActiveTodos(activeTodos);
+    setItems(activeTodos);
+  }
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, {
+      activationConstraint: { distance: 8 },
+    }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    }),
+  );
+
+  function handleDragEnd(event: DragEndEvent) {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+
+    const oldIndex = items.findIndex((t) => t.id === active.id);
+    const newIndex = items.findIndex((t) => t.id === over.id);
+    if (oldIndex < 0 || newIndex < 0) return;
+
+    const previous = items;
+    const next = arrayMove(items, oldIndex, newIndex);
+    setItems(next);
+
+    startTransition(async () => {
+      const result = await reorderTodosAction(next.map((t) => t.id));
+      if (!result.ok) {
+        setItems(previous);
+      }
+    });
+  }
 
   return (
     <main className="mx-auto flex w-full max-w-lg flex-col gap-8 px-4 py-10">
@@ -147,8 +230,8 @@ export function TodoClient({ activeTodos, archivedTodos }: Props) {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Todos</h1>
           <p className="mt-1 text-sm text-foreground/70">
-            Checkbox marks done; ▶ marks in progress (~). Strikethrough =
-            finished.
+            Checkbox marks done; ▶ marks in progress (~). Drag ⠿ to reorder.
+            Strikethrough = finished.
           </p>
         </div>
         <div className="flex flex-col items-end gap-2">
@@ -189,33 +272,44 @@ export function TodoClient({ activeTodos, archivedTodos }: Props) {
         <h2 className="text-sm font-medium uppercase tracking-wide text-foreground/60">
           Active
         </h2>
-        {activeTodos.length === 0 ? (
+        {items.length === 0 ? (
           <p className="text-sm text-foreground/60">No active todos.</p>
         ) : (
-          <ul className="flex flex-col gap-1">
-            {activeTodos.map((todo) => (
-              <ActiveTodoRow
-                key={todo.id}
-                todo={todo}
-                pending={pending}
-                onToggleCompleted={() => {
-                  startTransition(async () => {
-                    await toggleTodoCompletedAction(todo.id);
-                  });
-                }}
-                onToggleInProgress={() => {
-                  startTransition(async () => {
-                    await toggleTodoInProgressAction(todo.id);
-                  });
-                }}
-                onArchive={() => {
-                  startTransition(async () => {
-                    await archiveTodoAction(todo.id);
-                  });
-                }}
-              />
-            ))}
-          </ul>
+          <DndContext
+            sensors={sensors}
+            collisionDetection={closestCenter}
+            onDragEnd={handleDragEnd}
+          >
+            <SortableContext
+              items={items.map((t) => t.id)}
+              strategy={verticalListSortingStrategy}
+            >
+              <ul className="flex flex-col gap-1">
+                {items.map((todo) => (
+                  <SortableActiveTodoRow
+                    key={todo.id}
+                    todo={todo}
+                    pending={pending}
+                    onToggleCompleted={() => {
+                      startTransition(async () => {
+                        await toggleTodoCompletedAction(todo.id);
+                      });
+                    }}
+                    onToggleInProgress={() => {
+                      startTransition(async () => {
+                        await toggleTodoInProgressAction(todo.id);
+                      });
+                    }}
+                    onArchive={() => {
+                      startTransition(async () => {
+                        await archiveTodoAction(todo.id);
+                      });
+                    }}
+                  />
+                ))}
+              </ul>
+            </SortableContext>
+          </DndContext>
         )}
       </section>
 
